@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Aplikasi Auto Posting By Kaka Malik
  * Description: Sistem penerbitan artikel otonom dengan jadwal acak 24 jam, optimasi penuh Yoast SEO, serta Featured Image otomatis (WebP <100KB).
- * Version: 1.1.0
+ * Version: 1.9
  * Author: Kaka Malik
  * License: GPL v2 or later
  */
@@ -10,6 +10,12 @@
 if (!defined('ABSPATH')) {
     exit; // Mencegah akses langsung ke file
 }
+
+// Konfigurasi GitHub Auto-Update
+define('GAP_GITHUB_USER', 'maulanaisme');
+define('GAP_GITHUB_REPO', 'MalikAutoPost');
+define('GAP_PLUGIN_SLUG', plugin_basename(__FILE__));
+define('GAP_PLUGIN_VERSION', '1.9'); // Samakan dengan header Version di atas
 
 // Hentikan jadwal cron otomatis saat plugin dinonaktifkan
 register_deactivation_hook(__FILE__, function() {
@@ -19,8 +25,8 @@ register_deactivation_hook(__FILE__, function() {
 // 1. Daftarkan Menu Pengaturan di Dashboard WordPress
 add_action('admin_menu', function() {
     add_menu_page(
-        'KakaMalik Auto Post',
-        'Gemini Auto Post',
+        'Kaka Malik Post',
+        'Kaka Bos Malik',
         'manage_options',
         'gemini-auto-post',
         'gap_render_admin_dashboard',
@@ -28,6 +34,46 @@ add_action('admin_menu', function() {
         30
     );
 });
+
+// Helper: Ambil Data Rilis Terbaru dari GitHub (bisa paksa bypass cache)
+function gap_fetch_github_release($force_refresh = false) {
+    $cache_key = 'gap_github_release_cache';
+
+    if ($force_refresh) {
+        delete_transient($cache_key);
+    } else {
+        $cached = get_transient($cache_key);
+        if (false !== $cached) {
+            return $cached;
+        }
+    }
+
+    $url = 'https://api.github.com/repos/' . GAP_GITHUB_USER . '/' . GAP_GITHUB_REPO . '/releases/latest';
+    $response = wp_remote_get($url, [
+        'headers' => [
+            'Accept'     => 'application/vnd.github.v3+json',
+            'User-Agent' => 'WordPress/' . get_bloginfo('version') . '; ' . home_url('/'),
+        ],
+        'timeout' => 15,
+    ]);
+
+    if (is_wp_error($response)) {
+        return ['error' => $response->get_error_message()];
+    }
+
+    $code = wp_remote_retrieve_response_code($response);
+    if ($code !== 200) {
+        return ['error' => 'GitHub API merespons HTTP ' . $code . '. Pastikan repository bersifat Public dan sudah memiliki Release.'];
+    }
+
+    $release = json_decode(wp_remote_retrieve_body($response), true);
+    if (empty($release['tag_name'])) {
+        return ['error' => 'Data tag versi tidak ditemukan di rilis terbaru GitHub.'];
+    }
+
+    set_transient($cache_key, $release, 6 * HOUR_IN_SECONDS);
+    return $release;
+}
 
 // Helper: Ambil Data Laporan Artikel Auto-Post (Mingguan, Bulanan, Tahunan)
 function gap_get_generated_reports($period = 'weekly') {
@@ -190,6 +236,26 @@ function gap_render_admin_dashboard() {
 
     $system_check_results = null;
 
+    // Proses Tombol Cek Update Manual dari GitHub
+    if (isset($_POST['gap_check_update_now']) && check_admin_referer('gap_check_update_nonce')) {
+        $release = gap_fetch_github_release(true);
+        // Paksa WordPress mengecek ulang daftar update plugin
+        delete_site_transient('update_plugins');
+        wp_update_plugins();
+
+        if (!empty($release['error'])) {
+            echo '<div class="notice notice-error is-dismissible"><p><strong>Gagal cek update:</strong> ' . esc_html($release['error']) . '</p></div>';
+        } else {
+            $remote_version = ltrim($release['tag_name'], 'vV');
+            if (version_compare(GAP_PLUGIN_VERSION, $remote_version, '<')) {
+                $plugins_url = admin_url('update-core.php');
+                echo '<div class="notice notice-warning is-dismissible"><p><strong>Update tersedia!</strong> Versi terbaru di GitHub adalah <strong>v' . esc_html($remote_version) . '</strong> (versi terpasang: v' . esc_html(GAP_PLUGIN_VERSION) . '). Cache sudah dihapus — silakan buka <a href="' . esc_url($plugins_url) . '"><strong>Dashboard → Updates</strong></a> untuk langsung update.</p></div>';
+            } else {
+                echo '<div class="notice notice-success is-dismissible"><p><strong>Sudah paling baru!</strong> Plugin Anda (v' . esc_html(GAP_PLUGIN_VERSION) . ') sama atau lebih baru dari rilis GitHub (v' . esc_html($remote_version) . ').</p></div>';
+            }
+        }
+    }
+
     // Proses Tombol Cek Sistem
     if (isset($_POST['gap_run_system_check']) && check_admin_referer('gap_system_check_nonce')) {
         $system_check_results = gap_run_system_api_check();
@@ -351,11 +417,11 @@ function gap_render_admin_dashboard() {
 
     <div class="wrap gap-wrap">
         <div class="gap-header">
-            <h1>Aplikasi Auto Posting By Kaka Malik</h1>
-            <p>Sistem penerbitan artikel otonom dengan jadwal acak 24 jam, panjang 1000-1300 kata, pemecah paragraf otomatis &le;270 karakter, optimasi penuh Yoast SEO, serta Featured Image relevan otomatis (WebP &lt;100KB).</p>
+            <h1>Aplikasi Auto Posting By Kaka Malik <span style="font-size:13px; font-weight:600; color:#64748b;">v<?php echo esc_html(GAP_PLUGIN_VERSION); ?></span></h1>
+            <p>Sistem penerbitan artikel otonom dengan jadwal acak 24 jam, mengikuti bahasa &amp; aturan Skill Anda, pemecah paragraf otomatis &le;270 karakter, optimasi penuh Yoast SEO, serta Featured Image relevan otomatis (WebP &lt;100KB).</p>
         </div>
 
-        <!-- Status, Live Countdown & Tombol Cek Sistem -->
+        <!-- Status, Live Countdown & Tombol Cek Sistem / Update -->
         <div class="gap-card gap-status-card">
             <div>
                 <p style="margin:0 0 8px; font-size:14px;">
@@ -379,6 +445,13 @@ function gap_render_admin_dashboard() {
             </div>
 
             <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+                <form method="post" style="margin:0;">
+                    <?php wp_nonce_field('gap_check_update_nonce'); ?>
+                    <button type="submit" name="gap_check_update_now" class="gap-btn-toggle" style="background:#2563eb;">
+                        🔄 Cek Update GitHub
+                    </button>
+                </form>
+
                 <form method="post" style="margin:0;">
                     <?php wp_nonce_field('gap_system_check_nonce'); ?>
                     <button type="submit" name="gap_run_system_check" class="gap-btn-toggle" style="background:#0f172a;">
@@ -613,7 +686,7 @@ function gap_render_admin_dashboard() {
                         <th scope="row"><label for="gap_skill_prompt">Instruksi Skill Gemini</label></th>
                         <td>
                             <textarea name="gap_skill_prompt" id="gap_skill_prompt" rows="11" class="large-text" placeholder="Ketik atau tempel seluruh instruksi Skill Gemini Anda di sini..."><?php echo esc_textarea($skill_prompt); ?></textarea>
-                            <p class="description">Gemini akan menulis artikel Bahasa Inggris 1000-1300 kata, menjaga 1 H1 & 1 H2, paragraf otomatis &le;270 karakter, serta mengisi Yoast SEO & Alt Text otomatis.</p>
+                            <p class="description">Gemini akan mengikuti 100% bahasa, gaya bahasa, jumlah kata, serta aturan yang tertulis di kolom Skill ini, menjaga 1 H1 &amp; 1 H2, paragraf otomatis &le;270 karakter, serta mengisi Yoast SEO &amp; Alt Text otomatis.</p>
                         </td>
                     </tr>
                     <tr>
@@ -646,7 +719,7 @@ function gap_render_admin_dashboard() {
                     <tr>
                         <th scope="row"><label for="gap_media_keyword">Kata Kunci Cadangan Foto (Opsional)</label></th>
                         <td>
-                            <input type="text" name="gap_media_keyword" id="gap_media_keyword" value="<?php echo esc_attr($media_keyword); ?>" class="regular-text" placeholder="Contoh: tropical island ocean (dipakai jika query AI kosong)">
+                            <input type="text" name="gap_media_keyword" id="gap_media_keyword" value="<?php echo esc_attr($media_keyword); ?>" class="regular-text" placeholder="Contoh: mecca kaaba mosque (dipakai jika query AI kosong)">
                             <p class="description">Dipakai sebagai cadangan jika pencarian visual otomatis dari artikel tidak menemukan foto, atau sebagai filter Media Library lokal.</p>
                         </td>
                     </tr>
@@ -669,7 +742,7 @@ function gap_render_admin_dashboard() {
         <!-- Uji Coba -->
         <div class="gap-card">
             <h2 class="gap-section-title">Uji Coba Instan (1 Artikel)</h2>
-            <p style="margin:0 0 12px; color:#475569; font-size:13px;">Tekan tombol di bawah untuk menguji langsung pembuatan 1 artikel lengkap (1000-1300 kata) dengan data Yoast SEO, Featured Image WebP &lt;100KB, dan Alt Text otomatis sekarang juga.</p>
+            <p style="margin:0 0 12px; color:#475569; font-size:13px;">Tekan tombol di bawah untuk menguji langsung pembuatan 1 artikel lengkap sesuai Skill Anda dengan data Yoast SEO, Featured Image WebP &lt;100KB, dan Alt Text otomatis sekarang juga.</p>
             <form method="post">
                 <?php wp_nonce_field('gap_manual_test_nonce'); ?>
                 <input type="submit" name="gap_run_manual_test" class="button button-secondary" value="Tes Generate 1 Artikel Sekarang">
@@ -1083,30 +1156,30 @@ function gap_run_autonomous_article_generator($is_manual = false) {
     $internal_links_block = gap_get_real_internal_links(12);
 
     $system_instruction = $skill_prompt . "\n\n" .
-        "STRICT TECHNICAL SEO & READABILITY RULES (100% MANDATORY - DUAL GREEN YOAST SCORE):\n" .
-        "1. LANGUAGE & WORD COUNT: Write the ENTIRE output (including post_title, seo_title, focus_keyphrase, meta_description, image_alt_text, image_search_query, and html_content) in natural, authoritative English. Body article length MUST be strictly between 1000 and 1300 words.\n" .
+        "STRICT TECHNICAL SEO & OUTPUT RULES (100% MANDATORY):\n" .
+        "1. FOLLOW SKILL LANGUAGE & STYLE: Write the ENTIRE output (post_title, seo_title, focus_keyphrase, meta_description, image_alt_text, and html_content) strictly in the EXACT language, tone, persona, word count, and transition words specified in the Skill instructions above. Do NOT switch languages.\n" .
         "2. STRICT HEADING RULE (NO DOUBLE H1 OR H2): Only ONE H1 exists (which is post_title; NEVER put <h1> inside html_content). Only ONE <h2> tag is allowed in the entire html_content (do NOT create multiple <h2> tags). Use <h3> tags for all subsequent subsections.\n" .
-        "3. STRICT PARAGRAPH & READABILITY GREEN RULES: Every single <p>...</p> paragraph MUST be between 180 and 250 characters long (2 short sentences max). NEVER write any paragraph longer than 250 characters. Keep passive voice under 10%, include English transition words (moreover, therefore, however, furthermore, meanwhile) in at least 30% of sentences, keep at least 80% of sentences under 20 words, and never start 3 consecutive sentences with the same word.\n" .
+        "3. STRICT PARAGRAPH & READABILITY RULES: Follow the paragraph length, sentence length, active voice, and transition word rules specified in the Skill instructions above.\n" .
         "4. YOAST SEO GREEN & ALT TEXT:\n" .
-        "   - Choose 1 English 'focus_keyphrase' (2-4 main words).\n" .
-        "   - Choose 1 concrete, visual English 'image_search_query' (2-3 generic visual nouns, e.g., 'tropical lagoon island', 'coral reef snorkeling', 'wooden fishing boat ocean') that strictly matches the article topic so stock photo APIs (Pixabay/Pexels/Unsplash) return accurate, matching photos.\n" .
+        "   - Choose 1 'focus_keyphrase' (2-4 main words) in the EXACT language specified by the Skill.\n" .
+        "   - Choose 1 concrete, visual English 'image_search_query' (2-3 generic visual nouns, e.g., 'kaaba mecca mosque' or 'tropical lagoon island') ONLY for searching stock photos on Pixabay/Pexels/Unsplash.\n" .
         "   - Include 'focus_keyphrase' naturally in: (a) 'post_title', (b) 'seo_title' (50-60 characters), (c) 'meta_description' (140-155 characters with a compelling hook), (d) the first paragraph of the article, and (e) the single <h2> subheading.\n" .
-        "   - If any <img> tag is included inside html_content, populate its alt=\"...\" attribute descriptively in English containing the 'focus_keyphrase'.\n" .
+        "   - If any <img> tag is included inside html_content, populate its alt=\"...\" attribute descriptively in the Skill's language containing the 'focus_keyphrase'.\n" .
         "   - Insert 1 or 2 INTERNAL LINKS naturally using <a href=\"URL\">anchor text</a> ONLY from the verified website URLs below (never invent internal URLs):\n" .
         $internal_links_block . "\n" .
-        "   - Insert 1 relevant OUTBOUND LINK to an authoritative, real external source (e.g., conservation organizations, official tourism boards, or reputable marine references) formatted as <a href=\"https://...\" target=\"_blank\" rel=\"noopener\">anchor text</a>.\n" .
+        "   - Insert 1 relevant OUTBOUND LINK to an authoritative, real external source formatted as <a href=\"https://...\" target=\"_blank\" rel=\"noopener\">anchor text</a>.\n" .
         "5. OUTPUT FORMAT MUST BE PURE VALID JSON with these exact keys:\n" .
         "{\n" .
-        "  \"post_title\": \"Main English Article Title (H1)\",\n" .
-        "  \"seo_title\": \"English SEO Title for Google (50-60 characters)\",\n" .
-        "  \"focus_keyphrase\": \"english focus keyphrase\",\n" .
-        "  \"meta_description\": \"Compelling English meta description 140-155 characters containing focus keyphrase\",\n" .
-        "  \"image_alt_text\": \"Descriptive English alt text containing the focus keyphrase\",\n" .
-        "  \"image_search_query\": \"2-3 visual nouns matching article topic\",\n" .
-        "  \"html_content\": \"<p>Opening paragraph 180-250 chars...</p><h2>Single H2 Subheading...</h2><p>Paragraph 180-250 chars...</p><h3>Subsection...</h3><p>Clean HTML content (1000-1300 words total) without html/head/body/h1 tags...</p>\"\n" .
+        "  \"post_title\": \"Main Article Title (H1) in the Skill's language\",\n" .
+        "  \"seo_title\": \"SEO Title for Google (50-60 characters) in the Skill's language\",\n" .
+        "  \"focus_keyphrase\": \"focus keyphrase in the Skill's language\",\n" .
+        "  \"meta_description\": \"Compelling meta description 140-155 characters containing focus keyphrase in the Skill's language\",\n" .
+        "  \"image_alt_text\": \"Descriptive alt text containing the focus keyphrase in the Skill's language\",\n" .
+        "  \"image_search_query\": \"2-3 English visual nouns matching article topic for stock photo API\",\n" .
+        "  \"html_content\": \"<p>Opening paragraph...</p><h2>Single H2 Subheading...</h2><p>Paragraph...</p><h3>Subsection...</h3><p>Clean HTML content following Skill instructions without html/head/body/h1 tags...</p>\"\n" .
         "}";
 
-    $user_prompt = "Write 1 brand-new English article now (strictly 1000-1300 words, strictly 1 <h2> only, every <p> paragraph strictly under 250 characters, 100% Yoast SEO & Readability green standards) based on your Skill instructions, and return ONLY the requested JSON.\n\n" . $avoid_titles_block;
+    $user_prompt = "Write 1 brand-new, original article now strictly following EVERY rule, language, word count, and tone defined in the Skill instructions above. Enforce strictly 1 <h2> only and return ONLY the requested valid JSON.\n\n" . $avoid_titles_block;
 
     $payload = [
         'system_instruction' => [
@@ -1254,46 +1327,19 @@ function gap_run_autonomous_article_generator($is_manual = false) {
 }
 
 // 9. Sistem Auto-Update Plugin dari GitHub Releases
-define('GAP_GITHUB_USER', 'maulanaisme');
-define('GAP_GITHUB_REPO', 'MalikAutoPost');
-define('GAP_PLUGIN_SLUG', plugin_basename(__FILE__));
-define('GAP_PLUGIN_VERSION', '1.0.0'); // Samakan dengan header Version di atas
-
-// Cek versi terbaru di GitHub saat WordPress memeriksa update plugin
 add_filter('pre_set_site_transient_update_plugins', function ($transient) {
     if (empty($transient->checked)) {
         return $transient;
     }
 
-    $cache_key = 'gap_github_release_cache';
-    $release   = get_transient($cache_key);
-
-    if (false === $release) {
-        $url = 'https://api.github.com/repos/' . GAP_GITHUB_USER . '/' . GAP_GITHUB_REPO . '/releases/latest';
-        $response = wp_remote_get($url, [
-            'headers' => [
-                'Accept'     => 'application/vnd.github.v3+json',
-                'User-Agent' => 'WordPress/' . get_bloginfo('version') . '; ' . home_url('/'),
-            ],
-            'timeout' => 15,
-        ]);
-
-        if (is_wp_error($response) || wp_remote_retrieve_response_code($response) !== 200) {
-            return $transient;
-        }
-
-        $release = json_decode(wp_remote_retrieve_body($response), true);
-        // Cache selama 6 jam agar tidak terkena limit API GitHub
-        set_transient($cache_key, $release, 6 * HOUR_IN_SECONDS);
-    }
-
-    if (empty($release['tag_name'])) {
+    $release = gap_fetch_github_release(false);
+    if (empty($release['tag_name']) || !empty($release['error'])) {
         return $transient;
     }
 
     $remote_version = ltrim($release['tag_name'], 'vV');
 
-    // Ambil URL file .zip yang diunggah di Assets Release (lebih rapi untuk nama folder WordPress)
+    // Ambil URL file .zip yang diunggah di Assets Release
     $download_url = $release['zipball_url'] ?? '';
     if (!empty($release['assets']) && is_array($release['assets'])) {
         foreach ($release['assets'] as $asset) {
@@ -1323,8 +1369,8 @@ add_filter('plugins_api', function ($result, $action, $args) {
         return $result;
     }
 
-    $release = get_transient('gap_github_release_cache');
-    if (empty($release)) {
+    $release = gap_fetch_github_release(false);
+    if (empty($release['tag_name']) || !empty($release['error'])) {
         return $result;
     }
 
