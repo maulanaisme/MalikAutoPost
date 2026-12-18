@@ -19,7 +19,7 @@ register_deactivation_hook(__FILE__, function() {
 // 1. Daftarkan Menu Pengaturan di Dashboard WordPress
 add_action('admin_menu', function() {
     add_menu_page(
-        'Gemini Auto Post',
+        'KakaMalik Auto Post',
         'Gemini Auto Post',
         'manage_options',
         'gemini-auto-post',
